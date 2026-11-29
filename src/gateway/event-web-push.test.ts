@@ -290,14 +290,14 @@ describe("event Web Push classification", () => {
   afterEach(() => vi.restoreAllMocks());
 
   describe("browser-local final reply previews", () => {
-    const sessionKey = "agent:claire:ios-f4b3f1a7-77a1-48c7-8b9f-4967b54590a3";
-    const owner = "gateway-owner";
+    const sessionKey = "agent:main:ios-00000000-0000-4000-8000-000000000001";
+    const owner = "owner";
     const entry = {
       sessionId: "session-1",
       updatedAt: 10,
       createdVia: "operator" as const,
       createdActor: { type: "human" as const, source: "profile" as const, id: owner },
-      displayName: "Archive inactive sessions across all agents",
+      displayName: "Weekend dinner plans",
       participantCount: 1,
       participants: [{ identity: { type: "profile" as const, id: owner } }],
       delivery: { kind: "none" as const },
@@ -317,8 +317,8 @@ describe("event Web Push classification", () => {
         prepareRead: () => undefined,
         readCurrent: () => ({
           target: {
-            agentId: "claire",
-            storePath: "/sessions/claire.sqlite",
+            agentId: "main",
+            storePath: "/sessions/main.sqlite",
             storeKey: sessionKey,
             canonicalKey: sessionKey,
             entry: {
@@ -334,7 +334,7 @@ describe("event Web Push classification", () => {
     };
     const send = (message: unknown = event().message) =>
       createDelivery().handleEvent("chat", event(message), {
-        agentId: "claire",
+        agentId: "main",
         sessionKeys: [sessionKey],
       });
 
@@ -359,7 +359,7 @@ describe("event Web Push classification", () => {
     it.each([
       ["another participant", { ...entry, participantCount: 2 }],
       ["channel", { ...entry, createdVia: "channel" as const }],
-      ["child", { ...entry, parentSessionKey: "agent:claire:main" }],
+      ["child", { ...entry, parentSessionKey: "agent:main:main" }],
       ["stale title", { ...entry, updatedAt: 9 }],
       ["missing provenance", { ...entry, createdVia: undefined }],
     ])("keeps %s metadata generic", async (_case, metadata) => {
