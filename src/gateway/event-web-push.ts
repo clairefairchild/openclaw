@@ -208,6 +208,10 @@ function finalReplyPreview(params: {
     value.sessionKey !== sessionKey ||
     !message ||
     message.role !== "assistant" ||
+    message.isError === true ||
+    message.stopReason === "error" ||
+    message.errorMessage !== undefined ||
+    message.errorCode !== undefined ||
     message.provider === "openclaw" ||
     isTranscriptOnlyOpenClawAssistantMessage(message) ||
     isOpenClawMessageToolMirrorAssistantMessage(message) ||

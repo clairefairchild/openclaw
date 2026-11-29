@@ -372,6 +372,7 @@ describe("event Web Push classification", () => {
     it.each([
       ["delivery mirror", { role: "assistant", openclawDeliveryMirror: true, content: [{ type: "text", text }] }],
       ["internal result", { role: "assistant", provider: "openclaw", content: [{ type: "text", text }] }],
+      ["failed answer", { role: "assistant", isError: true, content: [{ type: "text", text }] }],
     ])("keeps %s content out of previews", async (_case, message) => {
       prepareEntry();
       setRecipients(opted("owner-preview", owner));
