@@ -356,6 +356,31 @@ describe("event Web Push classification", () => {
       expect(others?.subscriptions).toHaveLength(2);
     });
 
+    it("requires detailed browser consent and current session read access", async () => {
+      prepareEntry();
+      setRecipients(makeSubscription("names-only", owner, { detailLevel: "identified", replyPreviews: true }));
+      send();
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+      expect(mocks.send.mock.calls[0]?.[0].payload.title).toBe("OpenClaw agent finished");
+      mocks.send.mockClear();
+      mocks.canReceive.mockReturnValue(false);
+      send();
+      await vi.waitFor(() => expect(mocks.canReceive).toHaveBeenCalledTimes(2));
+      expect(mocks.send).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["delivery mirror", { role: "assistant", openclawDeliveryMirror: true, content: [{ type: "text", text }] }],
+      ["internal result", { role: "assistant", provider: "openclaw", content: [{ type: "text", text }] }],
+    ])("keeps %s content out of previews", async (_case, message) => {
+      prepareEntry();
+      setRecipients(opted("owner-preview", owner));
+      send(message);
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+      expect(mocks.send.mock.calls[0]?.[0].payload.title).toBe("OpenClaw agent finished");
+      expect(mocks.send.mock.calls[0]?.[0].payload.body).not.toContain(text);
+    });
+
     it.each([
       ["another participant", { ...entry, participantCount: 2 }],
       ["channel", { ...entry, createdVia: "channel" as const }],
