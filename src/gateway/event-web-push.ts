@@ -142,6 +142,7 @@ function finalReplyPreview(params: {
   storedProfileId: string | null;
   entry: import("../config/sessions/types.js").SessionEntry | undefined;
   currentEntry: import("../config/sessions/types.js").SessionEntry | undefined;
+  currentMembership: ReadonlySet<string> | undefined;
   canonicalKey: string | undefined;
 }): { title: string; body: string } | null {
   const { payload, sessionKey, sessionKeys, targetProfileId, storedProfileId, entry } = params;
@@ -194,6 +195,8 @@ function finalReplyPreview(params: {
       !(resolveSessionVisibility(entry) === "shared" &&
         !isNamedOperatorRoleEnforcementEnabled(params.cfg) &&
         entry.participantCount === 1 &&
+        params.currentMembership?.size === 1 &&
+        params.currentMembership.has(targetProfileId) &&
         entry.participants?.length === 1 &&
         entry.participants[0]?.identity.type === "profile" &&
         entry.participants[0].identity.id === targetProfileId))
@@ -407,6 +410,9 @@ export function createEventWebPushDelivery(
                     entry: sessionKey ? authority.previewEntries.get(sessionKey) : undefined,
                     currentEntry: sessionKey
                       ? authority.sessions.get(sessionKey)?.target?.entry
+                      : undefined,
+                    currentMembership: sessionKey
+                      ? authority.sessions.get(sessionKey)?.membership
                       : undefined,
                     canonicalKey: sessionKey
                       ? authority.sessions.get(sessionKey)?.target?.canonicalKey

@@ -327,7 +327,7 @@ describe("event Web Push classification", () => {
               createdActor: entry.createdActor,
             },
           },
-          membership: new Set<string>(),
+          membership: new Set([owner]),
         }),
         release: () => {},
       });
