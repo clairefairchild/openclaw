@@ -311,7 +311,7 @@ describe("event Web Push classification", () => {
     });
     const opted = (deviceId: string, profileId: string, replyPreviews = true) =>
       makeSubscription(deviceId, profileId, { detailLevel: "detailed", replyPreviews });
-    const prepareEntry = (metadata: typeof entry = entry) => {
+    const prepareEntry = (metadata: typeof entry = entry, members = [owner]) => {
       mocks.previewMetadata.mockResolvedValue({ entries: [{ sessionKey, entry: metadata }] });
       mocks.sessions.mockResolvedValue({
         prepareRead: () => undefined,
@@ -327,7 +327,7 @@ describe("event Web Push classification", () => {
               createdActor: entry.createdActor,
             },
           },
-          membership: new Set([owner]),
+          membership: new Set(members),
         }),
         release: () => {},
       });
@@ -367,6 +367,14 @@ describe("event Web Push classification", () => {
       send();
       await vi.waitFor(() => expect(mocks.canReceive).toHaveBeenCalledTimes(2));
       expect(mocks.send).not.toHaveBeenCalled();
+    });
+
+    it("keeps a stale sole-participant snapshot generic after a current membership change", async () => {
+      prepareEntry(entry, [owner, "new-participant"]);
+      setRecipients(opted("owner-preview", owner));
+      send();
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+      expect(mocks.send.mock.calls[0]?.[0].payload.title).toBe("OpenClaw agent finished");
     });
 
     it.each([
