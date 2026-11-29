@@ -59,7 +59,11 @@ The detail levels are:
 
 - **Private** — generic attention text only.
 - **Names only** — may include a sanitized person, session, device, agent, task, or automation label.
-- **Detailed** — currently uses the same bounded, sanitized producer-owned labels. Message excerpts, raw prompts, command arguments, output, environment values, and errors never enter the push payload.
+- **Detailed**: normally uses the same bounded, sanitized producer-owned labels. It does not by itself enable reply text. Raw prompts, command arguments, tool output, attachments, environment values, and errors never enter the push payload.
+
+For a personal final-reply preview on one installed PWA or browser, enable **Agent finished** and **Show final reply previews on this browser** under **This browser or app**, then select **Detailed** for that browser. The preview switch starts off on every subscription, cannot be enabled by account defaults, and does not affect another browser or the native apps. A preview may show the conversation title and up to 220 characters of sanitized assistant reply text on the device lock screen. Anyone who can see that screen may read it. Turn the browser switch off, select Private or Names only, or unsubscribe to stop future previews.
+
+The Gateway still sends generic text unless it can verify the current paired device, authenticated profile, exact session owner and read access, and an owner-only draft or sole-participant shared session with a user-visible top-level final text reply. Child, automation, channel, internal, multi-user shared, inaccessible, failed, and non-text replies stay generic or receive no completion alert under the existing category rules. A missing title also stays generic. This exception never changes approval, question, mention, or failure notification text.
 
 For browser **Agent finished** alerts, **Names only** and **Detailed** include the
 current explicit session label when the event has exactly one authoritative

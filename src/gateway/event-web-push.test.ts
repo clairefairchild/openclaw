@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   preparePairing: vi.fn(),
   profiles: vi.fn(),
   sessions: vi.fn(),
+  previewMetadata: vi.fn(),
   readCapabilityEntry: vi.fn(),
   subscriptions: vi.fn(),
   hasSubscriptions: vi.fn(),
@@ -91,6 +92,11 @@ vi.mock("../state/user-profile-list.js", async (importOriginal) => ({
 vi.mock("./session-sharing-preparation.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./session-sharing-preparation.js")>()),
   prepareSessionMutationFacts: mocks.sessions,
+}));
+
+vi.mock("../config/sessions/session-entry-read-runtime.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../config/sessions/session-entry-read-runtime.js")>()),
+  readSessionEntriesFromStoreInWorker: mocks.previewMetadata,
 }));
 
 vi.mock("../state/user-preferences.js", async (importOriginal) => ({
@@ -268,6 +274,7 @@ describe("event Web Push classification", () => {
       readCurrentIdentity: mocks.identity,
       release: () => {},
     });
+    mocks.previewMetadata.mockResolvedValue({ entries: [] });
     mocks.sessions.mockResolvedValue({
       prepareRead: () => undefined,
       readCurrent: () => ({ target: null, membership: new Set<string>() }),
@@ -281,6 +288,103 @@ describe("event Web Push classification", () => {
   });
 
   afterEach(() => vi.restoreAllMocks());
+
+  describe("browser-local final reply previews", () => {
+    const sessionKey = "agent:claire:ios-f4b3f1a7-77a1-48c7-8b9f-4967b54590a3";
+    const owner = "gateway-owner";
+    const entry = {
+      sessionId: "session-1",
+      updatedAt: 10,
+      createdVia: "operator" as const,
+      createdActor: { type: "human" as const, source: "profile" as const, id: owner },
+      displayName: "Archive inactive sessions across all agents",
+      participantCount: 1,
+      participants: [{ identity: { type: "profile" as const, id: owner } }],
+      delivery: { kind: "none" as const },
+    };
+    const text = "The final answer is ready.";
+    const event = (message: unknown = { role: "assistant", content: [{ type: "text", text }] }) => ({
+      state: "final",
+      runId: "run-owner",
+      sessionKey,
+      message,
+    });
+    const opted = (deviceId: string, profileId: string, replyPreviews = true) =>
+      makeSubscription(deviceId, profileId, { detailLevel: "detailed", replyPreviews });
+    const prepareEntry = (metadata: typeof entry = entry) => {
+      mocks.previewMetadata.mockResolvedValue({ entries: [{ sessionKey, entry: metadata }] });
+      mocks.sessions.mockResolvedValue({
+        prepareRead: () => undefined,
+        readCurrent: () => ({
+          target: {
+            agentId: "claire",
+            storePath: "/sessions/claire.sqlite",
+            storeKey: sessionKey,
+            canonicalKey: sessionKey,
+            entry: {
+              sessionId: entry.sessionId,
+              updatedAt: entry.updatedAt,
+              createdActor: entry.createdActor,
+            },
+          },
+          membership: new Set<string>(),
+        }),
+        release: () => {},
+      });
+    };
+    const send = (message: unknown = event().message) =>
+      createDelivery().handleEvent("chat", event(message), {
+        agentId: "claire",
+        sessionKeys: [sessionKey],
+      });
+
+    it("sends the stored title and final text only to the opted-in owner browser", async () => {
+      prepareEntry();
+      setRecipients(opted("owner-preview", owner), opted("owner-generic", owner, false), opted("employee", "employee"));
+      send();
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
+      const requests = mocks.send.mock.calls.map(([call]) => call);
+      const ownerPreview = requests.find((request) =>
+        request.subscriptions.some((subscription: BoundWebPushSubscription) => subscription.deviceId === "owner-preview"),
+      );
+      const others = requests.find((request) =>
+        request.subscriptions.some((subscription: BoundWebPushSubscription) => subscription.deviceId === "employee"),
+      );
+      expect(ownerPreview?.payload).toMatchObject({ title: entry.displayName, body: text });
+      expect(others?.payload.title).toBe("OpenClaw agent finished");
+      expect(others?.payload.body).not.toContain(text);
+      expect(others?.subscriptions).toHaveLength(2);
+    });
+
+    it.each([
+      ["another participant", { ...entry, participantCount: 2 }],
+      ["channel", { ...entry, createdVia: "channel" as const }],
+      ["child", { ...entry, parentSessionKey: "agent:claire:main" }],
+      ["stale title", { ...entry, updatedAt: 9 }],
+      ["missing provenance", { ...entry, createdVia: undefined }],
+    ])("keeps %s metadata generic", async (_case, metadata) => {
+      prepareEntry(metadata as typeof entry);
+      setRecipients(opted("owner-preview", owner));
+      send();
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+      expect(mocks.send.mock.calls[0]?.[0].payload.title).toBe("OpenClaw agent finished");
+    });
+
+    it("excludes tool calls and redacts secrets before bounded Unicode text", async () => {
+      prepareEntry();
+      setRecipients(opted("owner-preview", owner));
+      send({ role: "assistant", content: [{ type: "toolCall", id: "tool-1" }] });
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+      expect(mocks.send.mock.calls[0]?.[0].payload.title).toBe("OpenClaw agent finished");
+      mocks.send.mockClear();
+      send({ role: "assistant", content: [{ type: "text", text: "a".repeat(210) + " ghp_" + "x".repeat(36) + "😀" }] });
+      await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+      const body = mocks.send.mock.calls[0]?.[0].payload.body as string;
+      expect(body).not.toContain("ghp_");
+      expect(body.length).toBeLessThanOrEqual(220);
+      expect(body).not.toMatch(/[\uD800-\uDBFF]$/u);
+    });
+  });
 
   it("includes the selected avatar only for identified agent notifications", async () => {
     const identified = makeSubscription("identified");

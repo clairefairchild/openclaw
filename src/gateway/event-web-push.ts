@@ -1,15 +1,14 @@
 import { createHash } from "node:crypto";
 import { normalizeOptionalString } from "@openclaw/normalization-core";
-import {
-  extractErrorCode,
-  formatErrorMessage,
-  readErrorName,
-} from "@openclaw/normalization-core/error-coercion";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
+import { truncateUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
 import { buildControlUiSessionPath } from "@openclaw/session-url-contract";
 import type { WebPushNotificationCategory } from "../../packages/gateway-protocol/src/schema/push.js";
+import { sessionCreatorProfileId } from "../config/sessions/session-entry-provenance.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { createCronExecutionId } from "../cron/run-id.js";
+import { sanitizeExecApprovalDisplayText } from "../infra/exec-approval-text-sanitize.js";
+import { classifySessionKind } from "../sessions/classify-session-kind.js";
 import {
   isWebPushQuietHours,
   normalizeWebPushDisplayLabel,
@@ -22,14 +21,18 @@ import {
   type BoundWebPushSubscription,
 } from "../infra/push-web.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
-import { isTranscriptOnlyOpenClawAssistantMessage } from "../shared/transcript-only-openclaw-assistant.js";
+import {
+  isOpenClawMessageToolMirrorAssistantMessage,
+  isTranscriptOnlyOpenClawAssistantMessage,
+} from "../shared/transcript-only-openclaw-assistant.js";
 import { resolveControlUiWebPushUrl } from "./control-ui-shared.js";
+import { resolveExplicitSessionName } from "./session-title-state.js";
 import { QUESTIONS_SCOPE } from "./method-scopes.js";
 import { isNamedOperatorRoleEnforcementEnabled } from "./operator-role-enforcement.js";
 import { ADMIN_SCOPE, READ_SCOPE } from "./operator-scopes.js";
 import type { GatewayBroadcastOpts } from "./server-broadcast-types.js";
 import type { SessionRowProjection } from "./session-row-projection.js";
-import { canReceiveSessionEvent } from "./session-sharing.js";
+import { canReceiveSessionEvent, resolveSessionVisibility } from "./session-sharing.js";
 import type { SessionViewerPresenceDeclarations } from "./session-viewer-presence.js";
 import {
   listCurrentWebPushTargets,
@@ -126,6 +129,124 @@ function resolveEventWebPushNotification(
   return null;
 }
 
+/**
+ * A preview is a separate, browser-local disclosure. It never derives text from
+ * prompts, transcript history, tool output, attachment blocks, or event labels.
+ */
+function finalReplyPreview(params: {
+  payload: unknown;
+  cfg: OpenClawConfig;
+  sessionKey: string | undefined;
+  sessionKeys: readonly string[];
+  targetProfileId: string | null;
+  storedProfileId: string | null;
+  entry: import("../config/sessions/types.js").SessionEntry | undefined;
+  currentEntry: import("../config/sessions/types.js").SessionEntry | undefined;
+  canonicalKey: string | undefined;
+}): { title: string; body: string } | null {
+  const { payload, sessionKey, sessionKeys, targetProfileId, storedProfileId, entry } = params;
+  if (
+    !entry ||
+    !params.currentEntry ||
+    entry.sessionId !== params.currentEntry.sessionId ||
+    entry.updatedAt !== params.currentEntry.updatedAt ||
+    entry.lifecycleRevision !== params.currentEntry.lifecycleRevision ||
+    resolveSessionVisibility(entry) !== resolveSessionVisibility(params.currentEntry) ||
+    entry.createdActor?.id !== params.currentEntry.createdActor?.id ||
+    entry.createdActor?.type !== params.currentEntry.createdActor?.type ||
+    sessionCreatorProfileId(entry.createdActor) !==
+      sessionCreatorProfileId(params.currentEntry.createdActor) ||
+    entry.owner?.actor.type !== params.currentEntry.owner?.actor.type ||
+    entry.owner?.actor.id !== params.currentEntry.owner?.actor.id ||
+    entry.incognito !== params.currentEntry.incognito ||
+    entry.parentSessionKey !== params.currentEntry.parentSessionKey ||
+    entry.spawnedBy !== params.currentEntry.spawnedBy ||
+    !sessionKey ||
+    sessionKeys.length !== 1 ||
+    sessionKeys[0] !== sessionKey ||
+    params.canonicalKey !== sessionKey ||
+    !targetProfileId ||
+    storedProfileId !== targetProfileId ||
+    entry.createdVia !== "operator" ||
+    entry.createdActor?.type !== "human" ||
+    entry.createdActor.source !== "profile" ||
+    entry.createdActor.id !== targetProfileId ||
+    (entry.owner &&
+      (entry.owner.actor.type !== "human" || entry.owner.actor.id !== targetProfileId)) ||
+    classifySessionKind(sessionKey, entry) !== "direct" ||
+    entry.spawnedBy ||
+    entry.chatType === "channel" ||
+    entry.chatType === "group" ||
+    entry.parentSessionKey ||
+    entry.parentSessionId ||
+    (entry.spawnDepth !== undefined && entry.spawnDepth !== 0) ||
+    entry.incognito === true ||
+    entry.delivery?.kind === "external" ||
+    entry.delivery?.kind === "internal" ||
+    entry.groupId ||
+    entry.groupChannel ||
+    entry.subject ||
+    (entry.participantCount !== undefined && entry.participantCount > 1) ||
+    entry.participants?.some(
+      (person) => person.identity.type !== "profile" || person.identity.id !== targetProfileId,
+    ) ||
+    (resolveSessionVisibility(entry) !== "draft" &&
+      !(resolveSessionVisibility(entry) === "shared" &&
+        !isNamedOperatorRoleEnforcementEnabled(params.cfg) &&
+        entry.participantCount === 1 &&
+        entry.participants?.length === 1 &&
+        entry.participants[0]?.identity.type === "profile" &&
+        entry.participants[0].identity.id === targetProfileId))
+  ) {
+    return null;
+  }
+  const value = isRecord(payload) ? payload : null;
+  const message = isRecord(value?.message) ? value.message : null;
+  if (
+    value?.state !== "final" ||
+    value.yielded === true ||
+    value.sessionKey !== sessionKey ||
+    !message ||
+    message.role !== "assistant" ||
+    message.provider === "openclaw" ||
+    isTranscriptOnlyOpenClawAssistantMessage(message) ||
+    isOpenClawMessageToolMirrorAssistantMessage(message) ||
+    message.openclawDeliveryMirror !== undefined ||
+    message.tool_calls !== undefined ||
+    message.toolCalls !== undefined ||
+    !Array.isArray(message.content) ||
+    message.content.length !== 1
+  ) {
+    return null;
+  }
+  const block = isRecord(message.content[0]) ? message.content[0] : null;
+  if (
+    !block ||
+    block.type !== "text" ||
+    typeof block.text !== "string" ||
+    Object.keys(block).some((key) => key !== "type" && key !== "text")
+  ) {
+    return null;
+  }
+  const title = normalizeWebPushDisplayLabel(resolveExplicitSessionName(entry));
+  const raw = block.text.trim();
+  if (!title || !raw) {
+    return null;
+  }
+  // Redact the complete bounded reply before truncating: a cutoff in the
+  // middle of a credential must never evade the redaction matcher.
+  if (raw.length > 256 * 1024) {
+    return null;
+  }
+  const sanitized = sanitizeExecApprovalDisplayText(raw).trim();
+  const truncated = sanitized.length > 220;
+  const body = truncateUtf16Safe(sanitized, truncated ? 219 : 220).trimEnd();
+  if (!body) {
+    return null;
+  }
+  return { title, body: truncated ? `${body}…` : body };
+}
+
 /** Routes attention events to offline browsers without expanding live session visibility. */
 export function createEventWebPushDelivery(
   getRuntimeConfig: () => OpenClawConfig,
@@ -155,7 +276,13 @@ export function createEventWebPushDelivery(
         ? undefined
         : await prepareWebPushAgentIcon(getRuntimeConfig(), agentId);
       const groupedResults = await withCurrentWebPushAuthority(
-        { getRuntimeConfig, sessionKeys, agentId, preparePublication: mention?.prepare },
+        {
+          getRuntimeConfig,
+          sessionKeys,
+          agentId,
+          preparePublication: mention?.prepare,
+          includePreviewEntries: notification.category === "agent-finished",
+        },
         (authority) => {
           const { cfg } = authority;
           const recipientProfileId =
@@ -262,13 +389,34 @@ export function createEventWebPushDelivery(
                 identifiedBody = `${completionLabel}: ${notification.body}`;
               }
             }
+            const preview =
+              notification.category === "agent-finished" &&
+              preferences.replyPreviews &&
+              preferences.detailLevel === "detailed"
+                ? finalReplyPreview({
+                    payload,
+                    cfg,
+                    sessionKey,
+                    sessionKeys,
+                    targetProfileId: target.userProfileId,
+                    storedProfileId: target.subscription.userProfileId,
+                    entry: sessionKey ? authority.previewEntries.get(sessionKey) : undefined,
+                    currentEntry: sessionKey
+                      ? authority.sessions.get(sessionKey)?.target?.entry
+                      : undefined,
+                    canonicalKey: sessionKey
+                      ? authority.sessions.get(sessionKey)?.target?.canonicalKey
+                      : undefined,
+                  })
+                : null;
             const prefix = preferences.label ? `${preferences.label} · ` : "";
-            const title = `${prefix}${notification.title}`;
+            const title = preview?.title ?? `${prefix}${notification.title}`;
             const body =
-              preferences.detailLevel === "private"
+              preview?.body ??
+              (preferences.detailLevel === "private"
                 ? notification.body
                 : (identifiedBody ??
-                  (agentLabel ? `${agentLabel}: ${notification.body}` : notification.body));
+                  (agentLabel ? `${agentLabel}: ${notification.body}` : notification.body)));
             const icon = preferences.detailLevel === "private" ? undefined : agentIcon;
             const key = JSON.stringify({ title, body, icon });
             const group = groups.get(key) ?? { title, body, icon, subscriptions: [] };
@@ -323,14 +471,11 @@ export function createEventWebPushDelivery(
           failed,
         });
       }
-    })().catch((error: unknown) => {
+    })().catch(() => {
+      // Provider errors may contain endpoints, keys or payload bytes.
       log.warn("event Web Push delivery could not complete", {
         category: notification.category,
         stage,
-        error: formatErrorMessage(error),
-        errorName: readErrorName(error),
-        errorCode: extractErrorCode(error),
-        stack: error instanceof Error ? error.stack : undefined,
         retry: false,
       });
     });

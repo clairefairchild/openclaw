@@ -74,6 +74,8 @@ export const WebPushNotificationPreferencesSchema = closedObject({
 export const WebPushDevicePreferencesSchema = closedObject({
   enabled: Type.Boolean(),
   label: Type.String({ maxLength: 80 }),
+  /** Browser-local consent; account defaults cannot enable reply text. */
+  replyPreviews: Type.Optional(Type.Boolean()),
   categories: Type.Optional(
     closedObject({
       approvalRequested: Type.Optional(Type.Boolean()),

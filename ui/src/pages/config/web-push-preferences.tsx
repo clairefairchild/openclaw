@@ -230,6 +230,13 @@ export function DeviceNotificationPreferences(props: {
             />
           }
         />
+        <SettingsToggleRow
+          disabled={props.disabled}
+          title={t("configView.notifications.replyPreviews")}
+          description={t("configView.notifications.replyPreviewsHint")}
+          checked={props.preferences.replyPreviews === true}
+          onChange={(replyPreviews) => patch({ replyPreviews })}
+        />
         <SettingsSelectRow
           disabled={props.disabled}
           title={t("configView.notifications.lockScreenDetail")}

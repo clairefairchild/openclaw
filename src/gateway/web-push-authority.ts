@@ -2,6 +2,8 @@ import {
   GATEWAY_CLIENT_IDS,
   GATEWAY_CLIENT_MODES,
 } from "../../packages/gateway-protocol/src/client-info.js";
+import { readSessionEntriesFromStoreInWorker } from "../config/sessions/session-entry-read-runtime.js";
+import type { SessionEntry } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { withCurrentDevicePairingSnapshot } from "../infra/device-pairing-worker.js";
 import { hasEffectivePairedDeviceRole, type PairedDevice } from "../infra/device-pairing.js";
@@ -50,6 +52,7 @@ export type WebPushAuthority = {
   sessions: Map<string, PreparedSessionMutationFacts>;
   devicePeer: Awaited<ReturnType<typeof prepareDeviceTokenBindingLookup>>;
   principal: Awaited<ReturnType<typeof prepareOpenClawIdTunnelPrincipalLookup>>;
+  previewEntries: Map<string, SessionEntry>;
 };
 
 /** Resolve current recipients from the pairing owner's prepared authority facts. */
@@ -157,10 +160,12 @@ export async function withCurrentWebPushAuthority<T>(
     sessionKeys?: readonly string[];
     agentId?: string;
     preparePublication?: () => Promise<void>;
+    includePreviewEntries?: boolean;
   },
   prepare: (authority: WebPushAuthority) => { start: () => T | Promise<T> } | undefined,
 ): Promise<T | undefined> {
   const sessions = new Map<string, SessionFactsRead<PreparedSessionMutationFacts>>();
+  const previewEntries = new Map<string, SessionEntry>();
   try {
     const [devicePeer, principal] = await Promise.all([
       prepareDeviceTokenBindingLookup(),
@@ -178,6 +183,27 @@ export async function withCurrentWebPushAuthority<T>(
         sessionKey,
         await prepareSessionMutationFacts({ cfg, sessionKey, agentId, allowMissing: true }),
       );
+      if (params.includePreviewEntries) {
+        // Metadata-only worker projection excludes prompt snapshots and transcript text.
+        // The retained sharing read below still fences exact generation and updatedAt.
+        const target = sessions.get(sessionKey)?.readCurrent(cfg).target;
+        if (target) {
+          try {
+            const metadata = await readSessionEntriesFromStoreInWorker({
+              agentId: target.agentId,
+              storePath: target.storePath,
+              sessionKeys: [target.storeKey],
+              projection: "list",
+            });
+            const entry = metadata.entries.find((row) => row.sessionKey === target.storeKey)?.entry;
+            if (entry) {
+              previewEntries.set(sessionKey, entry);
+            }
+          } catch {
+            // A failed optional metadata read keeps the generic push eligible.
+          }
+        }
+      }
     }
     const delivery = await withBoundWebPushSubscriptions(
       params.stateDir,
@@ -232,6 +258,7 @@ export async function withCurrentWebPushAuthority<T>(
                   sessions: new Map(
                     [...sessions].map(([key, facts]) => [key, facts.readCurrent(cfg)]),
                   ),
+                  previewEntries,
                 });
                 return {
                   start: () => {

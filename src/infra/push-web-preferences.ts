@@ -128,6 +128,7 @@ export function normalizeWebPushDevicePreferences(value: unknown): WebPushDevice
   return {
     enabled: typeof source.enabled === "boolean" ? source.enabled : true,
     label: normalizeWebPushDisplayLabel(source.label) ?? "",
+    replyPreviews: source.replyPreviews === true,
     ...(categories && Object.keys(categories).length > 0 ? { categories } : {}),
     ...(normalizedDetailLevel ? { detailLevel: normalizedDetailLevel } : {}),
     ...(normalizedQuietHours ? { quietHours: normalizedQuietHours } : {}),
@@ -138,12 +139,13 @@ export function normalizeWebPushDevicePreferences(value: unknown): WebPushDevice
 export function resolveEffectiveWebPushPreferences(params: {
   user?: unknown;
   device?: unknown;
-}): WebPushNotificationPreferences & { enabled: boolean; label: string } {
+}): WebPushNotificationPreferences & { enabled: boolean; label: string; replyPreviews: boolean } {
   const user = normalizeWebPushNotificationPreferences(params.user);
   const device = normalizeWebPushDevicePreferences(params.device);
   return {
     enabled: device.enabled,
     label: device.label,
+    replyPreviews: device.replyPreviews === true,
     categories: { ...user.categories, ...device.categories },
     detailLevel: device.detailLevel ?? user.detailLevel,
     quietHours: device.quietHours ?? user.quietHours,

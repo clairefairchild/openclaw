@@ -1873,6 +1873,9 @@ const enSettings = {
       installedApp: "This browser or app",
       deliverDevice: "Deliver to this browser or app",
       notificationLabel: "Notification title prefix",
+      replyPreviews: "Show final reply previews on this browser",
+      replyPreviewsHint:
+        "Shows the conversation title and final reply text on this device's lock screen for eligible owner-only chats. Also select Detailed above. Other browsers stay unchanged.",
       approvalRequested: "Approval requested",
       agentFinished: "Agent finished",
       agentQuestion: "Agent question",

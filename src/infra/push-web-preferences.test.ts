@@ -48,6 +48,14 @@ describe("Web Push notification preferences", () => {
     expect(user.categories.humanMentioned).toBe(false);
   });
 
+  it("requires explicit browser consent and never inherits preview consent from account defaults", () => {
+    expect(resolveEffectiveWebPushPreferences({ user: { replyPreviews: true } }).replyPreviews).toBe(false);
+    expect(normalizeWebPushDevicePreferences({ replyPreviews: "true" }).replyPreviews).toBe(false);
+    expect(resolveEffectiveWebPushPreferences({
+      device: { enabled: true, label: "", replyPreviews: true },
+    }).replyPreviews).toBe(true);
+  });
+
   it("handles overnight quiet hours in the configured time zone", () => {
     const defaults = normalizeWebPushNotificationPreferences(undefined);
     const effective = resolveEffectiveWebPushPreferences({

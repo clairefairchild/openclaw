@@ -223,6 +223,25 @@ it("saves account mentions with pending gating and a per-browser override", asyn
   });
 });
 
+it("keeps final reply previews off until this browser opts in", () => {
+  const onDevicePreferences = vi.fn(() => Promise.resolve());
+  const view = renderSection({
+    webPush: webPush(),
+    onWebPushSetDevicePreferences: onDevicePreferences,
+  });
+  const preview = view.getByRole("switch", { name: "Show final reply previews on this browser" });
+  if (!(preview instanceof HTMLInputElement)) {
+    throw new Error("Expected a browser preview switch");
+  }
+  expect(preview.checked).toBe(false);
+  preview.click();
+  expect(onDevicePreferences).toHaveBeenCalledWith({
+    enabled: true,
+    label: "phone",
+    replyPreviews: true,
+  });
+});
+
 it("retires a rejected read when a replacement finishes", async () => {
   const failed = createDeferred();
   const replacement = createDeferred();
