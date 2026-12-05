@@ -1,11 +1,7 @@
 name: IT session notification UI artifact
 
 on:
-  push:
-    branches:
-      - it/session-notification-read-sync-20261205
-    paths:
-      - .github/workflows/it-session-notification-ui-artifact.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
