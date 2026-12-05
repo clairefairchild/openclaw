@@ -1,0 +1,63 @@
+name: IT session notification UI artifact
+
+on:
+  push:
+    branches:
+      - it/session-notification-read-sync-20261205
+    paths:
+      - .github/workflows/it-session-notification-ui-artifact.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build-control-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact approved fix
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 05c879ab052882b5fee01dee45d03a6d27458e87
+          persist-credentials: false
+
+      - name: Verify source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 05c879ab052882b5fee01dee45d03a6d27458e87
+          git diff --exit-code
+
+      - name: Setup pinned Node and pnpm
+        uses: ./.github/actions/setup-node-env
+        with:
+          node-version: "24.21.0"
+          install-bun: "false"
+          cache-mode: off
+
+      - name: Build and verify Control UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm ui:build
+          test -s dist/control-ui/index.html
+          test -s dist/control-ui/session-notification-read-sync.js
+          test -s dist/control-ui/sw.js
+          test -d dist/control-ui/assets
+          cmp ui/public/session-notification-read-sync.js dist/control-ui/session-notification-read-sync.js
+          cmp ui/public/sw.js dist/control-ui/sw.js
+          grep -Fq '/session-notification-read-sync.js' dist/control-ui/index.html
+          printf '%s\n' 05c879ab052882b5fee01dee45d03a6d27458e87 > source-commit.txt
+          tar -C dist -cf control-ui.tar control-ui
+          sha256sum control-ui.tar > control-ui.tar.sha256
+
+      - name: Upload exact-source UI artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: session-notification-control-ui-05c879ab
+          path: |
+            control-ui.tar
+            control-ui.tar.sha256
+            source-commit.txt
+          if-no-files-found: error
+          retention-days: 7
