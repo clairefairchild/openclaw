@@ -174,6 +174,7 @@ self.addEventListener("push", (event) => {
     data: {
       url: data.url || self.registration.scope,
       explicitUrl: Boolean(data.url),
+      deliveredAt: Date.now(),
     },
   };
 
@@ -253,5 +254,93 @@ self.addEventListener("notificationclick", (event) => {
         .then((navigatedClient) => (navigatedClient ?? targetClient).focus())
         .catch(() => self.clients.openWindow(targetUrl.href));
     }),
+  );
+});
+
+
+// A viewed, authenticated session only retires its own delivered browser alerts.
+// This is best-effort: some browsers retain OS notifications despite close().
+function normalizedGatewayUrl(value) {
+  try {
+    const url = new URL(value);
+    if (!["ws:", "wss:"].includes(url.protocol)) return null;
+    return `${url.origin}${url.pathname.replace(/\/+$/u, "")}`;
+  } catch {
+    return null;
+  }
+}
+
+function pushedSessionKey(url) {
+  const path = controlUiPathname(url);
+  if (!path?.startsWith("/chat/")) return null;
+  const parts = path.slice("/chat/".length).split("/");
+  try {
+    const agentId = decodeURIComponent(parts.shift() || "");
+    if (!agentId) return null;
+    if (parts[0] === "~key") parts.shift();
+    const rest = parts.map(decodeURIComponent);
+    if (rest.some((part) => !part)) return null;
+    return rest.length ? `agent:${agentId}:${rest.join(":")}` : null;
+  } catch {
+    return null;
+  }
+}
+
+function isViewedSessionNotification(notification, viewed) {
+  if (!/^(openclaw-agent-finished-|openclaw-mention-)/u.test(notification.tag || "")) {
+    return false;
+  }
+  const deliveredAt = notification.data?.deliveredAt;
+  if (Number.isSafeInteger(deliveredAt) && deliveredAt > viewed.viewedAt) return false;
+  let target;
+  try {
+    target = new URL(notification.data?.url, new URL(SCOPE_PATH, SCOPE_URL));
+  } catch {
+    return false;
+  }
+  if (controlUiPathname(target) === null) return false;
+  const pushedGateway = new URLSearchParams(target.hash.slice(1)).get("gatewayUrl");
+  const expectedGateway = normalizedGatewayUrl(viewed.gatewayUrl);
+  if (!expectedGateway) return false;
+  if (pushedGateway) {
+    if (normalizedGatewayUrl(pushedGateway) !== expectedGateway) return false;
+  } else {
+    const gatewayOrigin = expectedGateway.replace(/^ws:/u, "http:").replace(/^wss:/u, "https:");
+    if (new URL(gatewayOrigin).origin !== SCOPE_URL.origin) return false;
+  }
+  // Existing push URLs encode exact session keys. The path comparison also
+  // covers main-session aliases without clearing a sibling conversation.
+  return pushedSessionKey(target) === viewed.sessionKey ||
+    target.pathname === viewed.pathname;
+}
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "openclaw-session-viewed") return;
+  const sourceUrl = event.source?.url;
+  try {
+    if (!sourceUrl || controlUiPathname(new URL(sourceUrl)) === null) return;
+  } catch {
+    return;
+  }
+  const viewed = event.data;
+  if (
+    typeof viewed.sessionKey !== "string" ||
+    !viewed.sessionKey.startsWith("agent:") ||
+    viewed.sessionKey.length > 4096 ||
+    typeof viewed.gatewayUrl !== "string" ||
+    viewed.gatewayUrl.length > 2048 ||
+    typeof viewed.pathname !== "string" ||
+    !(["chat", "dashboard"].some((face) => viewed.pathname.startsWith(SCOPE_PATH + face + "/"))) ||
+    !Number.isSafeInteger(viewed.viewedAt)
+  ) return;
+  if (typeof self.registration.getNotifications !== "function") return;
+  event.waitUntil(
+    self.registration.getNotifications().then((notifications) => {
+      for (const notification of notifications) {
+        if (isViewedSessionNotification(notification, viewed)) {
+          notification.close();
+        }
+      }
+    }).catch(() => undefined),
   );
 });
